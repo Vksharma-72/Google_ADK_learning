@@ -1,0 +1,14 @@
+# SQLite databases
+*.db
+
+# Python cache files and directories
+__pycache__/
+.pytest_cache/
+*.py[cod]
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.ENV/

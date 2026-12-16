@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Todo List</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #202938; background: #f3f6fb; }
+    body { margin: 0; padding: 3rem 1rem; }
+    main { max-width: 640px; margin: auto; padding: 2rem; background: white; border-radius: 14px; box-shadow: 0 8px 32px #26385218; }
+    h1 { margin-top: 0; }
+    form { display: grid; gap: .75rem; }
+    input, textarea, button { font: inherit; padding: .7rem .8rem; border: 1px solid #ccd4df; border-radius: 7px; }
+    textarea { min-height: 4rem; resize: vertical; }
+    button { cursor: pointer; color: white; background: #315fce; border-color: #315fce; }
+    .todo-list { list-style: none; padding: 0; margin: 1.5rem 0 0; }
+    .todo { display: flex; align-items: flex-start; gap: .75rem; padding: 1rem 0; border-top: 1px solid #e5e9ef; }
+    .todo input { margin-top: .35rem; }
+    .todo-content { flex: 1; min-width: 0; }
+    .todo-title { font-weight: 650; overflow-wrap: anywhere; }
+    .todo-description { margin-top: .25rem; color: #627086; overflow-wrap: anywhere; }
+    .completed .todo-title, .completed .todo-description { text-decoration: line-through; color: #8792a2; }
+    .delete { background: #fff; color: #a22; border-color: #e2b9b9; }
+    #status { min-height: 1.5em; color: #a22; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>My Todos</h1>
+    <form id="todo-form">
+      <input id="title" name="title" placeholder="What needs doing?" required maxlength="200">
+      <textarea id="description" name="description" placeholder="Description (optional)"></textarea>
+      <button type="submit">Add todo</button>
+    </form>
+    <p id="status" role="status" aria-live="polite"></p>
+    <ul id="todo-list" class="todo-list" aria-label="Todos"></ul>
+  </main>
+  <script>
+    const form = document.querySelector('#todo-form');
+    const list = document.querySelector('#todo-list');
+    const status = document.querySelector('#status');
+
+    async function request(url, options) {
+      const response = await fetch(url, options);
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        throw new Error(detail.detail || `Request failed (${response.status})`);
+      }
+      return response.status === 204 ? null : response.json();
+    }
+
+    function renderTodos(todos) {
+      list.replaceChildren();
+      for (const todo of todos) {
+        const item = document.createElement('li');
+        item.className = `todo${todo.completed ? ' completed' : ''}`;
+
+        const toggle = document.createElement('input');
+        toggle.type = 'checkbox';
+        toggle.checked = todo.completed;
+        toggle.setAttribute('aria-label', `Mark ${todo.title} ${todo.completed ? 'incomplete' : 'complete'}`);
+        toggle.addEventListener('change', async () => {
+          try {
+            await request(`/todos/${todo.id}/toggle`, { method: 'PATCH' });
+            await loadTodos();
+          } catch (error) { showError(error); }
+        });
+
+        const content = document.createElement('div');
+        content.className = 'todo-content';
+        const title = document.createElement('div');
+        title.className = 'todo-title';
+        title.textContent = todo.title;
+        content.append(title);
+        if (todo.description) {
+          const description = document.createElement('div');
+          description.className = 'todo-description';
+          description.textContent = todo.description;
+          content.append(description);
+        }
+
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'delete';
+        remove.textContent = 'Delete';
+        remove.setAttribute('aria-label', `Delete ${todo.title}`);
+        remove.addEventListener('click', async () => {
+          try {
+            await request(`/todos/${todo.id}`, { method: 'DELETE' });
+            await loadTodos();
+          } catch (error) { showError(error); }
+        });
+
+        item.append(toggle, content, remove);
+        list.append(item);
+      }
+    }
+
+    function showError(error) { status.textContent = error.message; }
+
+    async function loadTodos() {
+      try {
+        renderTodos(await request('/todos'));
+        status.textContent = '';
+      } catch (error) { showError(error); }
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const title = form.elements.title.value.trim();
+      const description = form.elements.description.value.trim();
+      if (!title) return;
+      try {
+        await request('/todos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, description, completed: false })
+        });
+        form.reset();
+        await loadTodos();
+        form.elements.title.focus();
+      } catch (error) { showError(error); }
+    });
+
+    loadTodos();
+  </script>
+</body>
+</html>
