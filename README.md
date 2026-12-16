@@ -9,7 +9,8 @@
 ![LiteLLM](https://img.shields.io/badge/LiteLLM-1.113.5-6E4AFF)
 ![uv](https://img.shields.io/badge/managed%20with-uv-DE5FE9)
 ![Tools](https://img.shields.io/badge/tools%20phase-complete-brightgreen)
-![Status](https://img.shields.io/badge/progress-7%20of%2019%20modules-yellow)
+![MCP](https://img.shields.io/badge/MCP-complete-blue)
+![Status](https://img.shields.io/badge/progress-9%20of%2019%20modules-yellow)
 
 </div>
 
@@ -56,7 +57,7 @@ A module is only checked off when it has:
 
 ## ✅ Current status
 
-**Tools phase: complete.** Built-in tools, custom (function) tools, third-party library tools, and the combined/refund demos are all working.
+**Tools phase: complete. MCP section: complete.** Built-in tools, custom (function) tools, third-party library tools, the combined/refund demos, and two MCP agents (stdio + Streamable HTTP, including a custom MCP server) are all working.
 
 | Module | What it demonstrates | Tools used | Status |
 |---|---|---|---|
@@ -67,8 +68,10 @@ A module is only checked off when it has:
 | `tavily_search_agent/` | **Third-party library tool** (LangChain → Tavily) | `LangchainTool(TavilySearch)` | ✅ Done |
 | `combinde_tool_agent/` | One agent combining **built-in + third-party + function + code exec** | `google_search`, Tavily, `get_current_time`, `BuiltInCodeExecutor` | ✅ Done |
 | `refund_agent/` | **Function tools + `ToolContext` state + action confirmation** over SQLite | 6 function tools, `ToolContext`, `request_confirmation` | ✅ Done |
+| `mcp_agent/` | **MCP tools** — local filesystem server (stdio) + GitHub MCP (Streamable HTTP) | 2× `McpToolset` | ✅ Done |
+| `coding_agent/` | **MCP coding agent** — filesystem + custom shell server + GitHub, with tool filters and approvals | 4× `McpToolset`, `tool_filter`, `require_confirmation` | ✅ Done |
 
-> Folder names are kept exactly as built (including `code_exeution_agent` and `combinde_tool_agent`) so `adk web` keeps discovering them.
+> Folder names are kept exactly as built (including `code_exeution_agent` and `combinde_tool_agent`) so `adk web` keeps discovering them. The MCP modules need **Node.js / `npx`** and a GitHub token.
 
 ### What each completed module teaches
 
@@ -78,6 +81,8 @@ A module is only checked off when it has:
 - **`tavily_search_agent`** — wrapping an ecosystem tool with `LangchainTool`, plus the `langchain-tavily` dependency.
 - **`combinde_tool_agent`** — tool *selection*: one agent with four capabilities, and `include_server_side_tool_invocations=True` so built-ins work alongside client tools.
 - **`refund_agent`** — stateful multi-tool workflow: `ToolContext.state` remembers the student, `request_confirmation` gates the destructive action, and SQLite holds the data.
+- **`mcp_agent`** — both MCP transports in one agent: **stdio** for a local `npx` filesystem server, **Streamable HTTP** for the remote GitHub MCP server with a bearer token.
+- **`coding_agent`** — production-style MCP: `tool_filter` to expose only safe tools, a **callable `require_confirmation`** that approves tests/`git status` but gates everything else, a **custom MCP server** (`server/shell_server.py`), and a `workspace/` scoped for both local servers.
 
 The `chatbot` agent stays intentionally minimal — it's the "hello world" that proves the toolchain (uv, ADK CLI, LiteLLM, API keys) works end to end.
 
@@ -95,6 +100,10 @@ The `chatbot` agent stays intentionally minimal — it's the "hello world" that 
 | [`openai`](https://pypi.org/project/openai/) | 3.69.1 | Provider SDK used by LiteLLM |
 | [`langchain-tavily`](https://pypi.org/project/langchain-tavily/) | ≥ 0.2.18 | Third-party web-search tool wrapped with `LangchainTool` |
 | `sqlite3` (stdlib) | 3.12 | Local DB behind the `refund_agent` demo |
+| [`google-adk[mcp]`](https://pypi.org/project/google-adk/) | 2.16.1 | Extra that pulls in the MCP client SDK for `McpToolset` |
+| [`mcp`](https://pypi.org/project/mcp/) | 2.3.0 | MCP client/server SDK (used by `mcp_agent`, `coding_agent`) |
+| [`python-dotenv`](https://pypi.org/project/python-dotenv/) | 1.2.4 | Loads each MCP module's `.env` |
+| [Node.js](https://nodejs.org/) / `npx` | 18+ | Runs the `@modelcontextprotocol/server-filesystem` MCP server |
 
 ---
 
@@ -104,8 +113,9 @@ The `chatbot` agent stays intentionally minimal — it's the "hello world" that 
 
 - Python **3.12+**
 - [`uv`](https://docs.astral.sh/uv/getting-started/installation/) installed
-- A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/app/apikey) (most modules use `gemini-3.5-flash`; `chatbot` uses OpenAI via LiteLLM)
-- Optional: an **OpenAI API key** and a **Tavily API key** (for the LiteLLM and Tavily modules)
+- A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/app/apikey) (most modules use `gemini-3.5-flash`; `chatbot`/`coding_agent` also use OpenAI via LiteLLM)
+- **Node.js 18+** with `npx` — required by the MCP filesystem server (`mcp_agent`, `coding_agent`)
+- Optional: an **OpenAI API key**, a **Tavily API key**, and a **fine-grained GitHub PAT** (for the MCP GitHub server)
 
 ### 2. Install
 
@@ -115,12 +125,20 @@ uv sync
 source .venv/bin/activate
 ```
 
-`uv sync` installs everything recorded in `pyproject.toml` (`google-adk`, `langchain-tavily`, …) from `uv.lock`. Creating from scratch:
+`uv sync` installs what is recorded in `pyproject.toml` (`google-adk[mcp]`, `langchain-tavily`) from `uv.lock`. The LiteLLM modules (`chatbot/`, `coding_agent/`) also need `litellm`, which is installed here but **not yet declared** in `pyproject.toml`:
+
+```bash
+uv add litellm   # required for the LiteLLM modules; or: uv pip install litellm
+```
+
+Creating the environment from scratch:
 
 ```bash
 uv venv --python 3.12
-uv add google-adk litellm langchain-tavily
+uv add "google-adk[mcp]" litellm langchain-tavily
 ```
+
+> The MCP filesystem server runs through `npx`, which downloads the package on first use. If it times out, run `npx -y @modelcontextprotocol/server-filesystem .` once in a terminal, then retry.
 
 ### 3. Configure keys
 
@@ -135,6 +153,12 @@ OPENAI_API_KEY="your-openai-key"     # LiteLLM -> openai/gpt-4o
 
 # e.g. tavily_search_agent/.env
 TAVILY_API_KEY="your-tavily-key"     # LangChain Tavily search
+
+# e.g. mcp_agent/.env
+GITHUB_TOKEN="your-fine-grained-pat" # GitHub MCP server (Streamable HTTP)
+
+# e.g. coding_agent/.env
+GITHUB_PAT="your-fine-grained-pat"   # GitHub MCP read/write tools (optional)
 ```
 
 `.env` and `.adk/` are already git-ignored — **never commit keys**.
@@ -158,6 +182,8 @@ adk run code_exeution_agent
 adk run tavily_search_agent
 adk run combinde_tool_agent
 adk run refund_agent
+adk run mcp_agent
+adk run coding_agent
 
 # Browser Dev UI — pick any agent from the top-left
 adk web --port 8000
@@ -185,10 +211,18 @@ GoogleADK/
 │   ├── setup_database.py       #   creates campusx.db
 │   └── campusx.db              #   sample SQLite data
 │
+├── mcp_agent/                  # 07 · MCP: stdio filesystem + HTTP GitHub            ✅
+│   ├── agent.py                #   2× McpToolset (Stdio + StreamableHTTP)
+│   └── files/                  #   local files exposed to the filesystem server
+│
+├── coding_agent/               # 08 · MCP coding agent (filters + approvals)          ✅
+│   ├── agent.py                #   filesystem + shell + GitHub toolsets
+│   ├── server/shell_server.py  #   custom MCP server (allowlisted commands)
+│   └── workspace/              #   sandbox the agent edits & tests
+│
 ├── models/                     # planned · Gemini vs LiteLLM vs Ollama, config
 ├── long_running_tools/         # planned · LongRunningFunctionTool + resume
 ├── agent_tools/                # planned · AgentTool / sub_agents
-├── mcp_tools/                  # planned · McpToolset (stdio / SSE / HTTP)
 ├── openapi_tools/              # planned · OpenAPIToolset / RestApiTool
 ├── auth_tools/                 # planned · OAuth / API-key auth for tools
 ├── cloud_tools/                # planned · BigQuery, GCS, Vertex AI Search, API Hub
@@ -206,7 +240,7 @@ GoogleADK/
 └── README.md                   # you are here
 ```
 
-> Folder names are valid Python packages (no leading digits) so `adk web` can import them. The numbers are just reading order. The existing folder names are kept as-is (`code_exeution_agent`, `combinde_tool_agent`) so nothing breaks.
+> Folder names are valid Python packages (no leading digits) so `adk web` can import them. The numbers are just reading order. The existing folder names are kept as-is (`code_exeution_agent`, `combinde_tool_agent`) so nothing breaks. `coding_agent/workspace/` is the only folder its MCP tools may touch, and the MCP modules require `npx`.
 
 ---
 
@@ -273,7 +307,7 @@ Then from the repo root: `adk run my_module` or `adk web`.
 
 ### Phase 2 — Tools, one by one ⭐ *(the core of this lab)*
 
-**Status: the three core tool categories are complete** — built-in, custom (function), and third-party library tools — plus a combined agent and a confirmation-gated refund workflow. The unchecked rows are advanced integrations.
+**Status: tools + MCP complete** — built-in, custom (function), third-party library, and MCP tools (stdio + Streamable HTTP, including a custom server, tool filters, and approvals) are all built. The unchecked rows are the remaining advanced integrations.
 
 - [x] **Function tools** — plain Python functions, docstrings, typed params (`world_clock_agent/`, `refund_agent/`)
 - [x] **ToolContext (state)** — persist the selected student in `tool_context.state` (`refund_agent/`)
@@ -283,7 +317,9 @@ Then from the repo root: `adk run my_module` or `adk web`.
 - [ ] **URL context** — let the model read a page you pass it
 - [x] **Code execution** — run generated Python with `BuiltInCodeExecutor` (`code_exeution_agent/`)
 - [ ] **Agent-as-tool** — wrap a sub-agent with `AgentTool`; compare with `sub_agents`
-- [ ] **MCP tools** — connect an MCP server (`McpToolset`)
+- [x] **MCP tools (stdio + Streamable HTTP)** — local filesystem server + remote GitHub server (`mcp_agent/`)
+- [x] **MCP tool filters & approvals** — `tool_filter` + callable `require_confirmation` (`coding_agent/`)
+- [x] **Custom MCP server** — `server/shell_server.py` exposing allowlisted shell tools (`coding_agent/`)
 - [ ] **OpenAPI tools** — turn any OpenAPI spec into tools (`OpenAPIToolset`)
 - [ ] **Tool authentication** — API key / OAuth via `AuthScheme` + `AuthCredential`
 - [x] **Action confirmation** — `tool_context.request_confirmation` gates `request_refund` (`refund_agent/`)
@@ -381,7 +417,7 @@ Then from the repo root: `adk run my_module` or `adk web`.
 | 05 | URL context | `from google.adk.tools import url_context` | `builtin_search/` | [link](https://google.github.io/adk-docs/grounding/) | ⬜ |
 | 06 | Code execution | `from google.adk.code_executors import BuiltInCodeExecutor` | `code_exeution_agent/`, `combinde_tool_agent/` | [link](https://google.github.io/adk-docs/integrations/code-execution/) | ✅ |
 | 07 | Agent-as-tool | `from google.adk.tools import AgentTool` | `agent_tools/` | [link](https://google.github.io/adk-docs/workflows/) | ⬜ |
-| 08 | MCP tools | `from google.adk.tools import McpToolset` ⚠️ `pip install mcp` | `mcp_tools/` | [link](https://google.github.io/adk-docs/tools-custom/mcp-tools/) | ⬜ |
+| 08 | MCP tools | `from google.adk.tools.mcp_tool import McpToolset` ⚠️ needs Node/`npx` (`google-adk[mcp]`) | `mcp_agent/`, `coding_agent/` | [link](https://google.github.io/adk-docs/tools-custom/mcp-tools/) | ✅ |
 | 09 | OpenAPI tools | `from google.adk.tools.openapi_tool import OpenAPIToolset` | `openapi_tools/` | [link](https://google.github.io/adk-docs/tools-custom/openapi-tools/) | ⬜ |
 | 10 | Tool auth | `from google.adk.auth import AuthScheme, AuthCredential` | `auth_tools/` | [link](https://google.github.io/adk-docs/tools-custom/authentication/) | ⬜ |
 | 11 | Action confirmation | `tool_context.request_confirmation(...)` | `refund_agent/` | [link](https://google.github.io/adk-docs/tools-custom/confirmation/) | ✅ |
@@ -399,7 +435,7 @@ Then from the repo root: `adk run my_module` or `adk web`.
 
 **Legend:** ✅ done · 🚧 in progress · ⬜ planned · ⚠️ requires an extra dependency
 
-> **Dependency notes:** BigQuery/GCS tools need `google-cloud-bigquery` / `google-cloud-storage`; MCP needs `mcp`; Google Apps and CrewAI need `google-adk[extensions]`; LangChain needs `langchain-core`.
+> **Dependency notes:** BigQuery/GCS tools need `google-cloud-bigquery` / `google-cloud-storage`; MCP SDK is bundled via `google-adk[mcp]` (`pyproject.toml` records it) and the filesystem server needs Node.js/`npx`; Google Apps and CrewAI need `google-adk[extensions]`; LangChain needs `langchain-core`.
 > The older `google.adk.tools.langchain_tool` / `crewai_tool` paths still import but are **deprecated in 2.16** — use `google.adk.integrations.langchain` / `google.adk.integrations.crewai` instead (the built `tavily_search_agent/` and `combinde_tool_agent/` currently use the older path and still work).
 
 ### Completed tool modules — key takeaway per module
@@ -410,6 +446,53 @@ Then from the repo root: `adk run my_module` or `adk web`.
 - **`tavily_search_agent/`** — `LangchainTool(tool=TavilySearch(...))` wraps a third-party library tool.
 - **`combinde_tool_agent/`** — one agent with 4 tools/capabilities; `ToolConfig(include_server_side_tool_invocations=True)` lets built-ins coexist with client tools.
 - **`refund_agent/`** — 6 function tools + `ToolContext.state` for the selected student + `tool_context.request_confirmation(...)` before writing the refund request, with SQLite persistence.
+- **`mcp_agent/`** — MCP over both transports: `McpToolset` with `StdioConnectionParams` (`npx -y @modelcontextprotocol/server-filesystem files/`) and `StreamableHTTPConnectionParams` (GitHub MCP with bearer auth).
+- **`coding_agent/`** — `McpToolset` at scale: `tool_filter` allowlists, a **callable `require_confirmation`** policy, a locally written MCP server (`server/shell_server.py`), and a scoped `workspace/`.
+
+### MCP deep dive (completed)
+
+`mcp_agent/agent.py` and `coding_agent/agent.py` cover the full `McpToolset` surface:
+
+| Server | Transport | Purpose | Confirmation |
+|---|---|---|---|
+| `@modelcontextprotocol/server-filesystem` (`npx`) | local **stdio** | list/read/write files under a folder | no — scoped to the folder |
+| GitHub MCP (`https://api.githubcopilot.com/mcp/`) | **Streamable HTTP** | repos, branches, issues, PRs | reads free, writes gated |
+| `coding_agent/server/shell_server.py` (custom) | local **stdio** | run allowlisted `pytest` / `python` / `pip` / `git` in `workspace/` | callable policy |
+
+Key APIs learned:
+
+```python
+from google.adk.tools.mcp_tool import McpToolset
+from google.adk.tools.mcp_tool.mcp_session_manager import (
+    StdioConnectionParams, StreamableHTTPConnectionParams,
+)
+from mcp import StdioServerParameters
+
+# Local stdio server
+McpToolset(
+    connection_params=StdioConnectionParams(
+        server_params=StdioServerParameters(command="npx", args=["-y", "..."]),
+        timeout=60,
+    ),
+    tool_filter=["read_text_file", "write_file"],        # expose only safe tools
+    require_confirmation=True,                           # always ask
+)
+
+# Remote Streamable HTTP server
+McpToolset(
+    connection_params=StreamableHTTPConnectionParams(
+        url="https://api.githubcopilot.com/mcp/",
+        headers={"Authorization": f"Bearer {token}"},
+    ),
+    require_confirmation=lambda command=None, **_: (
+        False if command and command.startswith(("pytest", "git status")) else True
+    ),
+)
+```
+
+- **Callable confirmation** receives the tool's arguments, so approval can depend on *what* is being run (allow tests/read-only git, gate everything else).
+- **Custom MCP server** on the Python MCP SDK: subclass/instantiate `MCPServer` (2.x) or `FastMCP` (1.x) and decorate functions with `@mcp.tool()`.
+- **Gotchas:** first `npx` run downloads the filesystem server (pre-run it if it times out); don't use `adk web --reload_agents` with a workspace inside the agent folder; never commit tokens.
 
 ### Per-tool notes template
 
@@ -432,7 +515,7 @@ When you finish a new tool module, append a short entry so future-you remembers 
 |---|---|---|---|
 | 0 | Foundations & tooling | `chatbot/` | 4 / 7 |
 | 1 | Models & prompting | `chatbot/` (LiteLLM), all Gemini agents | 3 / 8 |
-| 2 | **Tools, one by one** | `world_clock_agent/`, `google_agent/`, `code_exeution_agent/`, `tavily_search_agent/`, `combinde_tool_agent/`, `refund_agent/` | 7 / 18 |
+| 2 | **Tools, one by one** | `world_clock_agent/`, `google_agent/`, `code_exeution_agent/`, `tavily_search_agent/`, `combinde_tool_agent/`, `refund_agent/`, `mcp_agent/`, `coding_agent/` | 10 / 20 |
 | 3 | Multi-agent systems | — | 0 / 8 |
 | 4 | State, memory, artifacts | (`ToolContext.state` covered in `refund_agent/`) | 0 / 6 |
 | 5 | Callbacks, plugins, observability | — | 0 / 4 |
@@ -440,7 +523,7 @@ When you finish a new tool module, append a short entry so future-you remembers 
 | 7 | Production & advanced | — | 0 / 7 |
 | 8 | Capstone | — | 0 / 4 |
 
-**Tool tracker rows complete: 7 / 23** (`chatbot`, function tool, ToolContext state, Google Search, code execution, action confirmation, LangChain).
+**Tool tracker rows complete: 8 / 23** (`chatbot`, function tool, ToolContext state, Google Search, code execution, MCP tools, action confirmation, LangChain).
 
 ---
 
@@ -485,6 +568,13 @@ from google.adk.code_executors import BuiltInCodeExecutor
 from google.adk.integrations.langchain import LangchainTool
 from langchain_tavily import TavilySearch
 
+# MCP (stdio + Streamable HTTP)
+from google.adk.tools.mcp_tool import McpToolset
+from google.adk.tools.mcp_tool.mcp_session_manager import (
+    StdioConnectionParams, StreamableHTTPConnectionParams,
+)
+from mcp import StdioServerParameters
+
 # Sessions / runners
 from google.adk.runners import InMemoryRunner
 from google.adk.sessions import InMemorySessionService, DatabaseSessionService
@@ -498,6 +588,9 @@ from google.adk.sessions import InMemorySessionService, DatabaseSessionService
 | `GOOGLE_GENAI_USE_ENTERPRISE` | Optional — Gemini Enterprise / Agent Platform routing |
 | `OPENAI_API_KEY` | LiteLLM → `openai/*` models (`chatbot/`) |
 | `TAVILY_API_KEY` | LangChain Tavily search (`tavily_search_agent/`, `combinde_tool_agent/`) |
+| `GITHUB_TOKEN` | GitHub MCP server bearer auth (`mcp_agent/`) |
+| `GITHUB_PAT` | GitHub MCP read/write tools (`coding_agent/`) |
+| `WORKSPACE_DIR` | Optional override for `coding_agent`'s workspace folder |
 | `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` | Vertex AI / Google Cloud deployments |
 
 > Put keys in `<agent>/.env`. They are loaded automatically when the agent starts.
@@ -541,6 +634,7 @@ sequenceDiagram
 - 🧪 **Python quickstart:** <https://google.github.io/adk-docs/get-started/python/>
 - 🧰 **Tools & integrations catalog:** <https://google.github.io/adk-docs/integrations/>
 - 🧩 **Custom tools:** <https://google.github.io/adk-docs/tools-custom/>
+- 🔌 **MCP tools:** <https://google.github.io/adk-docs/tools-custom/mcp-tools/> · [MCP spec](https://modelcontextprotocol.io/)
 - 📏 **CLI reference:** <https://google.github.io/adk-docs/api-reference/cli/>
 - 🎓 **Tutorials:** [multi-tool agent](https://google.github.io/adk-docs/tutorials/multi-tool-agent/) · [agent team](https://google.github.io/adk-docs/tutorials/agent-team/)
 
