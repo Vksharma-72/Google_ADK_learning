@@ -8,7 +8,8 @@
 ![ADK](https://img.shields.io/badge/google--adk-2.16.1-4285F4?logo=google&logoColor=white)
 ![LiteLLM](https://img.shields.io/badge/LiteLLM-1.113.5-6E4AFF)
 ![uv](https://img.shields.io/badge/managed%20with-uv-DE5FE9)
-![Status](https://img.shields.io/badge/progress-1%20of%2019%20modules-yellow)
+![Tools](https://img.shields.io/badge/tools%20phase-complete-brightgreen)
+![Status](https://img.shields.io/badge/progress-7%20of%2019%20modules-yellow)
 
 </div>
 
@@ -55,12 +56,30 @@ A module is only checked off when it has:
 
 ## ✅ Current status
 
-| Module | Topic | Status |
-|---|---|---|
-| `chatbot/` | Baseline `LlmAgent` (LiteLLM → `openai/gpt-4o`) | ✅ Done |
-| Everything else | See the [roadmap](#-learning-roadmap) | ⬜ Planned |
+**Tools phase: complete.** Built-in tools, custom (function) tools, third-party library tools, and the combined/refund demos are all working.
 
-The `chatbot` agent is intentionally minimal — it's the "hello world" that proves the toolchain (uv, ADK CLI, LiteLLM, API keys) works end to end.
+| Module | What it demonstrates | Tools used | Status |
+|---|---|---|---|
+| `chatbot/` | Baseline `LlmAgent` via LiteLLM → `openai/gpt-4o` | — | ✅ Done |
+| `world_clock_agent/` | Custom **function tool** with a typed signature + docstring | `get_current_time` | ✅ Done |
+| `google_agent/` | **Built-in** Google Search grounding | `google_search` | ✅ Done |
+| `code_exeution_agent/` | **Built-in** code execution (agent writes & runs Python) | `BuiltInCodeExecutor` | ✅ Done |
+| `tavily_search_agent/` | **Third-party library tool** (LangChain → Tavily) | `LangchainTool(TavilySearch)` | ✅ Done |
+| `combinde_tool_agent/` | One agent combining **built-in + third-party + function + code exec** | `google_search`, Tavily, `get_current_time`, `BuiltInCodeExecutor` | ✅ Done |
+| `refund_agent/` | **Function tools + `ToolContext` state + action confirmation** over SQLite | 6 function tools, `ToolContext`, `request_confirmation` | ✅ Done |
+
+> Folder names are kept exactly as built (including `code_exeution_agent` and `combinde_tool_agent`) so `adk web` keeps discovering them.
+
+### What each completed module teaches
+
+- **`world_clock_agent`** — how a plain Python function becomes a tool: name, type hints, and docstring are the contract the model sees.
+- **`google_agent`** — server-side built-in tools: no local code runs; Gemini grounds answers with Google Search.
+- **`code_exeution_agent`** — `code_executor=` (not `tools=`) is where execution goes; the model writes code, the executor runs it.
+- **`tavily_search_agent`** — wrapping an ecosystem tool with `LangchainTool`, plus the `langchain-tavily` dependency.
+- **`combinde_tool_agent`** — tool *selection*: one agent with four capabilities, and `include_server_side_tool_invocations=True` so built-ins work alongside client tools.
+- **`refund_agent`** — stateful multi-tool workflow: `ToolContext.state` remembers the student, `request_confirmation` gates the destructive action, and SQLite holds the data.
+
+The `chatbot` agent stays intentionally minimal — it's the "hello world" that proves the toolchain (uv, ADK CLI, LiteLLM, API keys) works end to end.
 
 ---
 
@@ -74,6 +93,8 @@ The `chatbot` agent is intentionally minimal — it's the "hello world" that pro
 | [`litellm`](https://pypi.org/project/litellm/) | 1.113.5 | Run non-Gemini models (OpenAI, Anthropic, local…) through ADK |
 | [`google-genai`](https://pypi.org/project/google-genai/) | 3.9.0 | Native Gemini client (pulled in by ADK) |
 | [`openai`](https://pypi.org/project/openai/) | 3.69.1 | Provider SDK used by LiteLLM |
+| [`langchain-tavily`](https://pypi.org/project/langchain-tavily/) | ≥ 0.2.18 | Third-party web-search tool wrapped with `LangchainTool` |
+| `sqlite3` (stdlib) | 3.12 | Local DB behind the `refund_agent` demo |
 
 ---
 
@@ -83,38 +104,62 @@ The `chatbot` agent is intentionally minimal — it's the "hello world" that pro
 
 - Python **3.12+**
 - [`uv`](https://docs.astral.sh/uv/getting-started/installation/) installed
-- An **OpenAI API key** (for the current `chatbot`) and/or a **Gemini API key** from [Google AI Studio](https://aistudio.google.com/app/apikey)
+- A **Gemini API key** from [Google AI Studio](https://aistudio.google.com/app/apikey) (most modules use `gemini-3.5-flash`; `chatbot` uses OpenAI via LiteLLM)
+- Optional: an **OpenAI API key** and a **Tavily API key** (for the LiteLLM and Tavily modules)
 
 ### 2. Install
 
 ```bash
 # from the repo root
-uv venv --python 3.12
+uv sync
 source .venv/bin/activate
-uv add google-adk litellm
 ```
 
-> Already have the venv? Just run `uv sync` (once dependencies are recorded in `pyproject.toml`) or `uv add google-adk litellm`.
+`uv sync` installs everything recorded in `pyproject.toml` (`google-adk`, `langchain-tavily`, …) from `uv.lock`. Creating from scratch:
+
+```bash
+uv venv --python 3.12
+uv add google-adk litellm langchain-tavily
+```
 
 ### 3. Configure keys
 
-Keys are read from the **agent folder's** `.env` (not the repo root). Create it:
+Keys are read from the **agent folder's** `.env` (not the repo root). Create it per module:
 
 ```bash
-# chatbot/.env
-GOOGLE_API_KEY="your-gemini-key"     # for native Gemini models
-OPENAI_API_KEY="your-openai-key"     # for LiteLLM -> openai/gpt-4o
+# e.g. google_agent/.env
+GOOGLE_API_KEY="your-gemini-key"     # Gemini models & built-in Google Search
+
+# e.g. chatbot/.env
+OPENAI_API_KEY="your-openai-key"     # LiteLLM -> openai/gpt-4o
+
+# e.g. tavily_search_agent/.env
+TAVILY_API_KEY="your-tavily-key"     # LangChain Tavily search
 ```
 
 `.env` and `.adk/` are already git-ignored — **never commit keys**.
 
-### 4. Run
+### 4. Set up the refund demo database
+
+`refund_agent` reads from SQLite. Create the sample DB once (the script refuses to overwrite an existing one):
 
 ```bash
-# Interactive terminal chat
-adk run chatbot
+python refund_agent/setup_database.py   # writes refund_agent/campusx.db
+```
 
-# Browser Dev UI (recommended while learning)
+### 5. Run
+
+```bash
+# Interactive terminal chat (any module)
+adk run chatbot
+adk run world_clock_agent
+adk run google_agent
+adk run code_exeution_agent
+adk run tavily_search_agent
+adk run combinde_tool_agent
+adk run refund_agent
+
+# Browser Dev UI — pick any agent from the top-left
 adk web --port 8000
 ```
 
@@ -128,37 +173,40 @@ Open <http://localhost:8000>, pick the agent in the top-left, and chat. The Dev 
 
 ```
 GoogleADK/
-├── chatbot/                    # 00 · baseline LlmAgent (LiteLLM → gpt-4o)   ✅
-│   ├── agent.py                #   root_agent lives here
-│   ├── __init__.py             #   `from . import agent as agent`
-│   └── .env                    #   local keys (git-ignored)
+├── chatbot/                    # 00 · baseline LlmAgent (LiteLLM → openai/gpt-4o)   ✅
+├── world_clock_agent/          # 01 · function tool: get_current_time                ✅
+├── google_agent/               # 02 · built-in Google Search grounding                 ✅
+├── code_exeution_agent/        # 03 · built-in code execution (BuiltInCodeExecutor)   ✅
+├── tavily_search_agent/        # 04 · third-party LangChain tool (TavilySearch)       ✅
+├── combinde_tool_agent/        # 05 · combined: search + Tavily + function + code exec ✅
+├── refund_agent/               # 06 · function tools + ToolContext + confirmation    ✅
+│   ├── agent.py                #   root_agent (CampusX refund demo)
+│   ├── data_tools.py           #   6 tools, state, request_confirmation
+│   ├── setup_database.py       #   creates campusx.db
+│   └── campusx.db              #   sample SQLite data
 │
-├── models/                     # 01 · Gemini vs LiteLLM vs Ollama, generation config
-├── function_tools/             # 02 · plain functions as tools
-├── tool_context/               # 03 · ToolContext: state, artifacts, auth
-├── long_running_tools/         # 04 · LongRunningFunctionTool + resume
-├── builtin_search/             # 05 · google_search, url_context, grounding
-├── code_execution/             # 06 · BuiltInCodeExecutor
-├── agent_tools/                # 07 · AgentTool / sub_agents
-├── mcp_tools/                  # 08 · McpToolset (stdio / SSE / HTTP)
-├── openapi_tools/              # 09 · OpenAPIToolset / RestApiTool
-├── auth_tools/                 # 10 · OAuth / API-key auth for tools
-├── human_in_the_loop/          # 11 · confirmations, get_user_choice
-├── cloud_tools/                # 12 · BigQuery, GCS, Vertex AI Search, API Hub
-├── third_party_tools/          # 13 · LangChain / CrewAI adapters
-├── multi_agent/                # 14 · Sequential / Parallel / Loop + routing
-├── state_memory_artifacts/     # 15 · sessions, state prefixes, memory, artifacts
-├── callbacks_plugins/          # 16 · lifecycle callbacks + plugins
-├── evaluation/                 # 17 · adk eval, eval sets, metrics
-├── deployment/                 # 18 · api_server, Cloud Run, GKE, Agent Runtime
-├── capstone/                   # 19 · multi-tool production-style agent
+├── models/                     # planned · Gemini vs LiteLLM vs Ollama, config
+├── long_running_tools/         # planned · LongRunningFunctionTool + resume
+├── agent_tools/                # planned · AgentTool / sub_agents
+├── mcp_tools/                  # planned · McpToolset (stdio / SSE / HTTP)
+├── openapi_tools/              # planned · OpenAPIToolset / RestApiTool
+├── auth_tools/                 # planned · OAuth / API-key auth for tools
+├── cloud_tools/                # planned · BigQuery, GCS, Vertex AI Search, API Hub
+├── crewai_tools/               # planned · CrewAI adapter
+├── multi_agent/                # planned · Sequential / Parallel / Loop + routing
+├── state_memory_artifacts/     # planned · sessions, state prefixes, memory, artifacts
+├── callbacks_plugins/          # planned · lifecycle callbacks + plugins
+├── evaluation/                 # planned · adk eval, eval sets, metrics
+├── deployment/                 # planned · api_server, Cloud Run, GKE, Agent Runtime
+├── capstone/                   # planned · multi-tool production-style agent
 │
 ├── main.py                     # scratch / entrypoint
-├── pyproject.toml              # uv project metadata
+├── pyproject.toml              # uv project metadata (google-adk, langchain-tavily)
+├── uv.lock                     # locked dependency graph
 └── README.md                   # you are here
 ```
 
-> Folder names are valid Python packages (no leading digits) so `adk web` can import them. The numbers are just reading order.
+> Folder names are valid Python packages (no leading digits) so `adk web` can import them. The numbers are just reading order. The existing folder names are kept as-is (`code_exeution_agent`, `combinde_tool_agent`) so nothing breaks.
 
 ---
 
@@ -180,7 +228,7 @@ def my_tool(query: str) -> dict:
     return {"status": "success", "result": query}
 
 root_agent = Agent(
-    model="gemini-flash-latest",   # or LiteLlm(model="openai/gpt-4o")
+    model="gemini-3.5-flash",      # or LiteLlm(model="openai/gpt-4o")
     name="root_agent",
     description="What this agent does.",
     instruction="You are a helpful assistant. Use my_tool when ...",
@@ -210,10 +258,10 @@ Then from the repo root: `adk run my_module` or `adk web`.
 ---
 
 ### Phase 1 — Models & prompting
-- [ ] Native Gemini model (`gemini-flash-latest`)
-- [ ] LiteLLM → OpenAI, and when to prefer it
+- [x] Native Gemini model (`gemini-3.5-flash`)
+- [x] LiteLLM → OpenAI, and when to prefer it (`chatbot/`)
 - [ ] LiteLLM → local model via Ollama / vLLM
-- [ ] Tune `generate_content_config` (temperature, `max_output_tokens`, top-p)
+- [x] Tune `generate_content_config` (temperature, `max_output_tokens`, `tool_config`)
 - [ ] `instruction` vs `global_instruction` vs `static_instruction`
 - [ ] Structured output with `output_schema`
 - [ ] Persist output into state with `output_key`
@@ -225,22 +273,25 @@ Then from the repo root: `adk run my_module` or `adk web`.
 
 ### Phase 2 — Tools, one by one ⭐ *(the core of this lab)*
 
-This is the heart of the repo: implement **every major tool type** in its own module. See the full [tool tracker](#-tool-implementation-tracker) below for the API and docs for each.
+**Status: the three core tool categories are complete** — built-in, custom (function), and third-party library tools — plus a combined agent and a confirmation-gated refund workflow. The unchecked rows are advanced integrations.
 
-- [ ] **Function tools** — plain Python functions, docstrings, typed params
-- [ ] **ToolContext** — read/write session state, save/load artifacts, request credentials
+- [x] **Function tools** — plain Python functions, docstrings, typed params (`world_clock_agent/`, `refund_agent/`)
+- [x] **ToolContext (state)** — persist the selected student in `tool_context.state` (`refund_agent/`)
+- [ ] **ToolContext (artifacts & credentials)** — save/load artifacts, request credentials
 - [ ] **Long-running tools** — async work that pauses and resumes
-- [ ] **Google Search** — grounded, up-to-date answers
+- [x] **Google Search** — grounded, up-to-date answers (`google_agent/`)
 - [ ] **URL context** — let the model read a page you pass it
-- [ ] **Code execution** — run generated Python with `BuiltInCodeExecutor`
+- [x] **Code execution** — run generated Python with `BuiltInCodeExecutor` (`code_exeution_agent/`)
 - [ ] **Agent-as-tool** — wrap a sub-agent with `AgentTool`; compare with `sub_agents`
 - [ ] **MCP tools** — connect an MCP server (`McpToolset`)
 - [ ] **OpenAPI tools** — turn any OpenAPI spec into tools (`OpenAPIToolset`)
 - [ ] **Tool authentication** — API key / OAuth via `AuthScheme` + `AuthCredential`
-- [ ] **Action confirmation** — `require_confirmation=True` for destructive actions
+- [x] **Action confirmation** — `tool_context.request_confirmation` gates `request_refund` (`refund_agent/`)
 - [ ] **User choice** — `get_user_choice` for branching dialogs
 - [ ] **Cloud tools** — BigQuery, GCS, Vertex AI Search, API Hub
-- [ ] **Third-party tools** — LangChain & CrewAI adapters
+- [x] **Third-party tools (LangChain)** — Tavily search via `LangchainTool` (`tavily_search_agent/`)
+- [ ] **Third-party tools (CrewAI)** — CrewAI adapter
+- [x] **Combined agent** — built-in + third-party + function + code exec together (`combinde_tool_agent/`)
 - [ ] **Artifacts & memory tools** — `load_artifacts`, `load_memory`, `preload_memory`
 
 📚 [Custom tools](https://google.github.io/adk-docs/tools-custom/) · [Function tools](https://google.github.io/adk-docs/tools-custom/function-tools/) · [MCP tools](https://google.github.io/adk-docs/tools-custom/mcp-tools/) · [OpenAPI tools](https://google.github.io/adk-docs/tools-custom/openapi-tools/) · [Authentication](https://google.github.io/adk-docs/tools-custom/authentication/) · [Integrations catalog](https://google.github.io/adk-docs/integrations/)
@@ -323,17 +374,17 @@ This is the heart of the repo: implement **every major tool type** in its own mo
 | # | Tool / capability | Typical import | Build | Docs | Status |
 |---|---|---|---|---|---|
 | 00 | `LlmAgent` baseline | `from google.adk.agents.llm_agent import Agent` | `chatbot/` | [link](https://google.github.io/adk-docs/agents/llm-agents/) | ✅ |
-| 01 | Function tool | `from google.adk.tools import FunctionTool` | `function_tools/` | [link](https://google.github.io/adk-docs/tools-custom/function-tools/) | ⬜ |
-| 02 | Tool context | `from google.adk.tools import ToolContext` | `tool_context/` | [link](https://google.github.io/adk-docs/tools-custom/function-tools/) | ⬜ |
+| 01 | Function tool | `from google.adk.tools import FunctionTool` | `world_clock_agent/`, `refund_agent/` | [link](https://google.github.io/adk-docs/tools-custom/function-tools/) | ✅ |
+| 02 | Tool context (state) | `from google.adk.tools import ToolContext` | `refund_agent/` | [link](https://google.github.io/adk-docs/tools-custom/function-tools/) | ✅ |
 | 03 | Long-running tool | `from google.adk.tools import LongRunningFunctionTool` | `long_running_tools/` | [link](https://google.github.io/adk-docs/tools-custom/function-tools/) | ⬜ |
-| 04 | Google Search | `from google.adk.tools import google_search` | `builtin_search/` | [link](https://google.github.io/adk-docs/integrations/google-search/) | ⬜ |
+| 04 | Google Search | `from google.adk.tools import google_search` | `google_agent/`, `combinde_tool_agent/` | [link](https://google.github.io/adk-docs/integrations/google-search/) | ✅ |
 | 05 | URL context | `from google.adk.tools import url_context` | `builtin_search/` | [link](https://google.github.io/adk-docs/grounding/) | ⬜ |
-| 06 | Code execution | `from google.adk.code_executors import BuiltInCodeExecutor` | `code_execution/` | [link](https://google.github.io/adk-docs/integrations/code-execution/) | ⬜ |
+| 06 | Code execution | `from google.adk.code_executors import BuiltInCodeExecutor` | `code_exeution_agent/`, `combinde_tool_agent/` | [link](https://google.github.io/adk-docs/integrations/code-execution/) | ✅ |
 | 07 | Agent-as-tool | `from google.adk.tools import AgentTool` | `agent_tools/` | [link](https://google.github.io/adk-docs/workflows/) | ⬜ |
 | 08 | MCP tools | `from google.adk.tools import McpToolset` ⚠️ `pip install mcp` | `mcp_tools/` | [link](https://google.github.io/adk-docs/tools-custom/mcp-tools/) | ⬜ |
 | 09 | OpenAPI tools | `from google.adk.tools.openapi_tool import OpenAPIToolset` | `openapi_tools/` | [link](https://google.github.io/adk-docs/tools-custom/openapi-tools/) | ⬜ |
 | 10 | Tool auth | `from google.adk.auth import AuthScheme, AuthCredential` | `auth_tools/` | [link](https://google.github.io/adk-docs/tools-custom/authentication/) | ⬜ |
-| 11 | Action confirmation | `FunctionTool(fn, require_confirmation=True)` | `human_in_the_loop/` | [link](https://google.github.io/adk-docs/tools-custom/confirmation/) | ⬜ |
+| 11 | Action confirmation | `tool_context.request_confirmation(...)` | `refund_agent/` | [link](https://google.github.io/adk-docs/tools-custom/confirmation/) | ✅ |
 | 12 | User choice | `from google.adk.tools import get_user_choice` | `human_in_the_loop/` | [link](https://google.github.io/adk-docs/human-input/user-choice/) | ⬜ |
 | 13 | Transfer / sub-agents | `from google.adk.tools import transfer_to_agent` | `multi_agent/` | [link](https://google.github.io/adk-docs/workflows/collaboration/) | ⬜ |
 | 14 | Loop exit | `from google.adk.tools import exit_loop` | `multi_agent/` | [link](https://google.github.io/adk-docs/agents/workflow-agents/loop-agents/) | ⬜ |
@@ -341,19 +392,28 @@ This is the heart of the repo: implement **every major tool type** in its own mo
 | 16 | Vertex AI Search | `from google.adk.tools import VertexAiSearchTool` | `cloud_tools/` | [link](https://google.github.io/adk-docs/integrations/agent-search/) | ⬜ |
 | 17 | API Hub tools | `from google.adk.tools import APIHubToolset` | `cloud_tools/` | [link](https://google.github.io/adk-docs/integrations/apigee-api-hub/) | ⬜ |
 | 18 | Google Apps toolsets | `from google.adk.tools.google_api_tool import GoogleApiToolset` ⚠️ `pip install google-adk[extensions]` | `cloud_tools/` | [link](https://google.github.io/adk-docs/integrations/google-api-toolsets/) | ⬜ |
-| 19 | LangChain tools | `from google.adk.integrations.langchain import LangchainTool` ⚠️ `pip install langchain-core` | `third_party_tools/` | [link](https://google.github.io/adk-docs/integrations/langchain-tool/) | ⬜ |
-| 20 | CrewAI tools | `from google.adk.integrations.crewai import CrewaiTool` ⚠️ `pip install google-adk[extensions]` | `third_party_tools/` | [link](https://google.github.io/adk-docs/integrations/crewai/) | ⬜ |
+| 19 | LangChain tools | `from google.adk.integrations.langchain import LangchainTool` ⚠️ needs `langchain-core` | `tavily_search_agent/`, `combinde_tool_agent/` | [link](https://google.github.io/adk-docs/integrations/langchain-tool/) | ✅ |
+| 20 | CrewAI tools | `from google.adk.integrations.crewai import CrewaiTool` ⚠️ `pip install google-adk[extensions]` | `crewai_tools/` | [link](https://google.github.io/adk-docs/integrations/crewai/) | ⬜ |
 | 21 | Artifacts tool | `from google.adk.tools import load_artifacts` | `state_memory_artifacts/` | [link](https://google.github.io/adk-docs/artifacts/) | ⬜ |
 | 22 | Memory tools | `from google.adk.tools import load_memory, preload_memory` | `state_memory_artifacts/` | [link](https://google.github.io/adk-docs/sessions/memory/) | ⬜ |
 
 **Legend:** ✅ done · 🚧 in progress · ⬜ planned · ⚠️ requires an extra dependency
 
 > **Dependency notes:** BigQuery/GCS tools need `google-cloud-bigquery` / `google-cloud-storage`; MCP needs `mcp`; Google Apps and CrewAI need `google-adk[extensions]`; LangChain needs `langchain-core`.
-> The older `google.adk.tools.langchain_tool` / `crewai_tool` paths still import but are **deprecated in 2.16** — use `google.adk.integrations.langchain` / `google.adk.integrations.crewai` instead.
+> The older `google.adk.tools.langchain_tool` / `crewai_tool` paths still import but are **deprecated in 2.16** — use `google.adk.integrations.langchain` / `google.adk.integrations.crewai` instead (the built `tavily_search_agent/` and `combinde_tool_agent/` currently use the older path and still work).
+
+### Completed tool modules — key takeaway per module
+
+- **`world_clock_agent/`** — plain function → `tools=[get_current_time]`; docstring + type hints drive the tool schema.
+- **`google_agent/`** — built-in `google_search`; server-side grounding, no local code.
+- **`code_exeution_agent/`** — `code_executor=BuiltInCodeExecutor()` (separate from `tools=`); model writes and runs Python.
+- **`tavily_search_agent/`** — `LangchainTool(tool=TavilySearch(...))` wraps a third-party library tool.
+- **`combinde_tool_agent/`** — one agent with 4 tools/capabilities; `ToolConfig(include_server_side_tool_invocations=True)` lets built-ins coexist with client tools.
+- **`refund_agent/`** — 6 function tools + `ToolContext.state` for the selected student + `tool_context.request_confirmation(...)` before writing the refund request, with SQLite persistence.
 
 ### Per-tool notes template
 
-When you finish a tool module, append a short entry here so future-you remembers the sharp edges:
+When you finish a new tool module, append a short entry so future-you remembers the sharp edges:
 
 ```markdown
 ### <tool name> — <module/>
@@ -368,17 +428,19 @@ When you finish a tool module, append a short entry here so future-you remembers
 
 ## 📊 Progress dashboard
 
-| Phase | Focus | Modules | Done |
+| Phase | Focus | Modules built | Checklist |
 |---|---|---|---|
-| 0 | Foundations & tooling | `chatbot/` | 1 / 1 |
-| 1 | Models & prompting | `models/` | 0 / 1 |
-| 2 | **Tools, one by one** | 16 modules | 0 / 16 |
-| 3 | Multi-agent systems | `multi_agent/` | 0 / 1 |
-| 4 | State, memory, artifacts | `state_memory_artifacts/` | 0 / 1 |
-| 5 | Callbacks, plugins, observability | `callbacks_plugins/` | 0 / 1 |
-| 6 | Evaluation | `evaluation/` | 0 / 1 |
-| 7 | Production & advanced | `deployment/` | 0 / 1 |
-| 8 | Capstone | `capstone/` | 0 / 1 |
+| 0 | Foundations & tooling | `chatbot/` | 4 / 7 |
+| 1 | Models & prompting | `chatbot/` (LiteLLM), all Gemini agents | 3 / 8 |
+| 2 | **Tools, one by one** | `world_clock_agent/`, `google_agent/`, `code_exeution_agent/`, `tavily_search_agent/`, `combinde_tool_agent/`, `refund_agent/` | 7 / 18 |
+| 3 | Multi-agent systems | — | 0 / 8 |
+| 4 | State, memory, artifacts | (`ToolContext.state` covered in `refund_agent/`) | 0 / 6 |
+| 5 | Callbacks, plugins, observability | — | 0 / 4 |
+| 6 | Evaluation | — | 0 / 6 |
+| 7 | Production & advanced | — | 0 / 7 |
+| 8 | Capstone | — | 0 / 4 |
+
+**Tool tracker rows complete: 7 / 23** (`chatbot`, function tool, ToolContext state, Google Search, code execution, action confirmation, LangChain).
 
 ---
 
@@ -419,6 +481,10 @@ from google.adk.tools import (
 # Code execution
 from google.adk.code_executors import BuiltInCodeExecutor
 
+# Third-party (LangChain)
+from google.adk.integrations.langchain import LangchainTool
+from langchain_tavily import TavilySearch
+
 # Sessions / runners
 from google.adk.runners import InMemoryRunner
 from google.adk.sessions import InMemorySessionService, DatabaseSessionService
@@ -428,9 +494,10 @@ from google.adk.sessions import InMemorySessionService, DatabaseSessionService
 
 | Variable | Used for |
 |---|---|
-| `GOOGLE_API_KEY` | Native Gemini models / Google AI Studio |
+| `GOOGLE_API_KEY` | Native Gemini models / Google AI Studio (used by most modules) |
 | `GOOGLE_GENAI_USE_ENTERPRISE` | Optional — Gemini Enterprise / Agent Platform routing |
-| `OPENAI_API_KEY` | LiteLLM → `openai/*` models |
+| `OPENAI_API_KEY` | LiteLLM → `openai/*` models (`chatbot/`) |
+| `TAVILY_API_KEY` | LangChain Tavily search (`tavily_search_agent/`, `combinde_tool_agent/`) |
 | `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` | Vertex AI / Google Cloud deployments |
 
 > Put keys in `<agent>/.env`. They are loaded automatically when the agent starts.
